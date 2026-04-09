@@ -1,0 +1,85 @@
+{
+  "entities": {
+    "User": {
+      "title": "User",
+      "description": "A user of the application, either a merchant or a customer.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "description": "The unique identifier for the user." },
+        "displayName": { "type": "string", "description": "The user's display name." },
+        "email": { "type": "string", "format": "email", "description": "The user's email address." },
+        "role": { "type": "string", "enum": ["merchant", "customer"], "description": "The user's role." },
+        "photoURL": { "type": "string", "description": "The user's profile picture URL." },
+        "rating": { "type": "number", "description": "The merchant's rating (if applicable)." },
+        "bio": { "type": "string", "description": "The merchant's bio (if applicable)." },
+        "storeName": { "type": "string", "description": "The merchant's store name (if applicable)." }
+      },
+      "required": ["uid", "displayName", "role"]
+    },
+    "Stream": {
+      "title": "Stream",
+      "description": "A live stream session by a merchant.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "merchantId": { "type": "string" },
+        "merchantName": { "type": "string" },
+        "merchantPhoto": { "type": "string" },
+        "title": { "type": "string" },
+        "status": { "type": "string", "enum": ["live", "offline"] },
+        "viewersCount": { "type": "number" },
+        "startedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "merchantId", "status"]
+    },
+    "Auction": {
+      "title": "Auction",
+      "description": "A live auction item.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "streamId": { "type": "string" },
+        "itemName": { "type": "string" },
+        "itemImage": { "type": "string" },
+        "currentBid": { "type": "number" },
+        "highestBidderId": { "type": "string" },
+        "highestBidderName": { "type": "string" },
+        "endTime": { "type": "string", "format": "date-time" },
+        "status": { "type": "string", "enum": ["active", "ended"] }
+      },
+      "required": ["id", "itemName", "currentBid", "status"]
+    },
+    "Chat": {
+      "title": "Chat",
+      "description": "A conversation between two users.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "participants": { "type": "array", "items": { "type": "string" } },
+        "lastMessage": { "type": "string" },
+        "lastMessageTime": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "participants"]
+    },
+    "Message": {
+      "title": "Message",
+      "description": "A message in a chat.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "chatId": { "type": "string" },
+        "senderId": { "type": "string" },
+        "text": { "type": "string" },
+        "timestamp": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "chatId", "senderId", "text", "timestamp"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": { "schema": "User", "description": "User profiles." },
+    "/streams/{streamId}": { "schema": "Stream", "description": "Live stream sessions." },
+    "/auctions/{auctionId}": { "schema": "Auction", "description": "Active auctions." },
+    "/chats/{chatId}": { "schema": "Chat", "description": "Chat metadata." },
+    "/chats/{chatId}/messages/{messageId}": { "schema": "Message", "description": "Messages within a chat." }
+  }
+}

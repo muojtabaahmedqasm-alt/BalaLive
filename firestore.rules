@@ -1,0 +1,230 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Assumed Data Model
+    // ===============================================================
+    //
+    // Collection: users
+    // Document ID: {userId} (matches auth.uid)
+    // Fields:
+    //   - uid: string (required)
+    //   - displayName: string (required)
+    //   - email: string (required, format: email)
+    //   - role: string (required, enum: ['merchant', 'customer'])
+    //   - photoURL: string (optional)
+    //   - rating: number (optional)
+    //   - bio: string (optional)
+    //   - storeName: string (optional)
+    //
+    // Collection: streams
+    // Document ID: {streamId}
+    // Fields:
+    //   - id: string (required)
+    //   - merchantId: string (required)
+    //   - merchantName: string (required)
+    //   - merchantPhoto: string (optional)
+    //   - title: string (required)
+    //   - status: string (required, enum: ['live', 'offline'])
+    //   - viewersCount: number (required)
+    //   - startedAt: timestamp (required)
+    //
+    // Collection: auctions
+    // Document ID: {auctionId}
+    // Fields:
+    //   - id: string (required)
+    //   - streamId: string (required)
+    //   - itemName: string (required)
+    //   - itemImage: string (optional)
+    //   - currentBid: number (required)
+    //   - highestBidderId: string (optional)
+    //   - highestBidderName: string (optional)
+    //   - endTime: timestamp (required)
+    //   - status: string (required, enum: ['active', 'ended'])
+    //
+    // Collection: chats
+    // Document ID: {chatId}
+    // Fields:
+    //   - id: string (required)
+    //   - participants: list (required, list of uids)
+    //   - lastMessage: string (optional)
+    //   - lastMessageTime: timestamp (optional)
+    //
+    // Collection: chats/{chatId}/messages
+    // Document ID: {messageId}
+    // Fields:
+    //   - id: string (required)
+    //   - chatId: string (required)
+    //   - senderId: string (required)
+    //   - text: string (required)
+    //   - timestamp: timestamp (required)
+    //
+    // ===============================================================
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function isDocOwner() {
+      return isAuthenticated() && request.auth.uid == resource.data.uid;
+    }
+
+    function isAdmin() {
+      return isAuthenticated() &&
+        (get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin' ||
+          (request.auth.token.email == "muojtabaahmedqasm@gmail.com" && request.auth.token.email_verified == true));
+    }
+
+    function hasRequiredFields(fields) {
+      return request.resource.data.keys().hasAll(fields);
+    }
+
+    function hasOnlyAllowedFields(fields) {
+      return request.resource.data.keys().hasOnly(fields);
+    }
+
+    function isValidEmail(email) {
+      return email is string && email.matches("^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$");
+    }
+
+    function isValidUrl(url) {
+      return url is string && (url.matches("^https://.*") || url.matches("^http://.*"));
+    }
+
+    // ===============================================================
+    // Domain Validators
+    // ===============================================================
+
+    function isValidUser(data) {
+      return hasRequiredFields(['uid', 'displayName', 'email', 'role']) &&
+             hasOnlyAllowedFields(['uid', 'displayName', 'email', 'role', 'photoURL', 'rating', 'bio', 'storeName']) &&
+             data.uid is string && data.uid.size() > 0 && data.uid.size() < 128 &&
+             data.displayName is string && data.displayName.size() > 0 && data.displayName.size() < 100 &&
+             isValidEmail(data.email) &&
+             data.role in ['merchant', 'customer'] &&
+             (!('photoURL' in data) || isValidUrl(data.photoURL)) &&
+             (!('rating' in data) || (data.rating is number && data.rating >= 0 && data.rating <= 5)) &&
+             (!('bio' in data) || (data.bio is string && data.bio.size() < 1000)) &&
+             (!('storeName' in data) || (data.storeName is string && data.storeName.size() < 100));
+    }
+
+    function isValidStream(data) {
+      return hasRequiredFields(['id', 'merchantId', 'merchantName', 'title', 'status', 'viewersCount', 'startedAt']) &&
+             hasOnlyAllowedFields(['id', 'merchantId', 'merchantName', 'merchantPhoto', 'title', 'status', 'viewersCount', 'startedAt']) &&
+             data.id is string && data.merchantId is string &&
+             data.merchantName is string && data.merchantName.size() < 100 &&
+             data.title is string && data.title.size() < 200 &&
+             data.status in ['live', 'offline'] &&
+             data.viewersCount is number && data.viewersCount >= 0 &&
+             data.startedAt is timestamp;
+    }
+
+    function isValidAuction(data) {
+      return hasRequiredFields(['id', 'streamId', 'itemName', 'currentBid', 'status', 'endTime']) &&
+             hasOnlyAllowedFields(['id', 'streamId', 'itemName', 'itemImage', 'currentBid', 'highestBidderId', 'highestBidderName', 'status', 'endTime']) &&
+             data.id is string && data.streamId is string &&
+             data.itemName is string && data.itemName.size() < 200 &&
+             data.currentBid is number && data.currentBid >= 0 &&
+             data.status in ['active', 'ended'] &&
+             data.endTime is timestamp &&
+             (!('highestBidderId' in data) || data.highestBidderId is string) &&
+             (!('highestBidderName' in data) || (data.highestBidderName is string && data.highestBidderName.size() < 100));
+    }
+
+    function isValidAuctionUpdate() {
+      return (
+        // Check if it's a bid update
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['currentBid', 'highestBidderId', 'highestBidderName']) ? (
+          request.resource.data.currentBid > resource.data.currentBid &&
+          request.resource.data.highestBidderId == request.auth.uid &&
+          resource.data.status == 'active' &&
+          request.resource.data.status == 'active'
+        ) : (
+          // Otherwise, must be the merchant who owns the stream or an admin
+          (get(/databases/$(database)/documents/streams/$(resource.data.streamId)).data.merchantId == request.auth.uid || isAdmin())
+        )
+      );
+    }
+
+    function isValidChat(data) {
+      return hasRequiredFields(['id', 'participants']) &&
+             data.id is string &&
+             data.participants is list && data.participants.size() == 2;
+    }
+
+    function isValidMessage(data, chatId) {
+      return hasRequiredFields(['chatId', 'senderId', 'text', 'timestamp']) &&
+             (!('id' in data) || data.id is string) &&
+             data.chatId is string && data.chatId == chatId &&
+             data.senderId is string && data.senderId == request.auth.uid &&
+             data.text is string && data.text.size() > 0 && data.text.size() < 5000 &&
+             data.timestamp is timestamp &&
+             (!('mediaUrl' in data) || data.mediaUrl is string) &&
+             (!('mediaType' in data) || data.mediaType in ['photo', 'video', 'audio', 'document']);
+    }
+
+    // ===============================================================
+    // Rules
+    // ===============================================================
+
+    match /users/{userId} {
+      allow read: if isAuthenticated();
+      allow create: if isOwner(userId) && isValidUser(request.resource.data);
+      allow update: if (isOwner(userId) || isAdmin()) && isValidUser(request.resource.data) && 
+                      (isAdmin() || request.resource.data.role == resource.data.role);
+    }
+
+    match /streams/{streamId} {
+      allow read: if true; // Publicly readable for the home page
+      allow create: if isAuthenticated() && 
+                      get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'merchant' &&
+                      isValidStream(request.resource.data) &&
+                      request.resource.data.merchantId == request.auth.uid;
+      allow update: if isAuthenticated() && 
+                      (resource.data.merchantId == request.auth.uid || isAdmin()) &&
+                      isValidStream(request.resource.data) &&
+                      request.resource.data.merchantId == resource.data.merchantId;
+      allow delete: if isAuthenticated() && (resource.data.merchantId == request.auth.uid || isAdmin());
+
+      match /messages/{messageId} {
+        allow read: if true;
+        allow create: if isAuthenticated() && isValidMessage(request.resource.data, streamId);
+      }
+    }
+
+    match /auctions/{auctionId} {
+      allow read: if true;
+      allow create: if isAuthenticated() && 
+                      get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'merchant' &&
+                      isValidAuction(request.resource.data);
+      allow update: if isAuthenticated() && isValidAuctionUpdate();
+    }
+
+    match /chats/{chatId} {
+      allow read: if isAuthenticated() && request.auth.uid in resource.data.participants;
+      allow create: if isAuthenticated() && request.auth.uid in request.resource.data.participants && isValidChat(request.resource.data);
+      allow update: if isAuthenticated() && request.auth.uid in resource.data.participants && isValidChat(request.resource.data);
+    }
+
+    match /chats/{chatId}/messages/{messageId} {
+      allow read: if isAuthenticated();
+      allow create: if isAuthenticated() && 
+                      isValidMessage(request.resource.data, chatId);
+      allow delete: if isAuthenticated() && (resource.data.senderId == request.auth.uid || request.auth.uid in get(/databases/$(database)/documents/chats/$(chatId)).data.participants);
+    }
+
+    // Default deny
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
